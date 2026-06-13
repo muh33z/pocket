@@ -1,0 +1,18 @@
+{
+  "short_name": "Pocket",
+  "name": "Pocket Budget Tracker",
+  "description": "A minimalist, offline-first, Safe-to-Spend budget tracker.",
+  "icons": [
+    {
+      "src": "icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "start_url": "./index.html",
+  "background_color": "#090d16",
+  "theme_color": "#090d16",
+  "display": "standalone",
+  "orientation": "portrait"
+}
