@@ -156,9 +156,9 @@ export default function App() {
   };
 
   const formatCurrency = (val) => {
-    return new Intl.NumberFormat("en-US", {
+    return new Intl.NumberFormat("en-NG", {
       style: "currency",
-      currency: "USD",
+      currency: "NGN",
       minimumFractionDigits: 2,
     }).format(val);
   };
