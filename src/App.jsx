@@ -2,6 +2,17 @@ import React, { useState, useEffect, useRef } from "react";
 import { Plus, Settings, Calendar, Pencil, DollarSign, Wallet, Percent, ShieldAlert, Sun, Moon } from "lucide-react";
 import ExpenseList from "./components/ExpenseList";
 import ExpenseModal from "./components/ExpenseModal";
+import MonthResetModal from "./components/MonthResetModal";
+
+// ── Helpers ──────────────────────────────────────────────────────────────────
+/** Returns a stable "YYYY-MM" key for the given (or current) date. */
+const getMonthKey = (date = new Date()) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+
+/** Returns a human-readable month label, e.g. "June 2026". */
+const getMonthLabel = (date = new Date()) =>
+  new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric" }).format(date);
+
 
 export default function App() {
   // --- LocalStorage State Initialization ---
@@ -33,6 +44,12 @@ export default function App() {
   const [activeTab, setActiveTab] = useState("All");
   const [activeCategory, setActiveCategory] = useState("All");
 
+  // --- Month-Reset / Onboarding Modal State ---
+  const [showMonthReset, setShowMonthReset] = useState(false);
+  const [isFirstTimeUser, setIsFirstTimeUser] = useState(false);
+  const [previousMonthLabel, setPreviousMonthLabel] = useState("");
+  const [previousSafeToSpend, setPreviousSafeToSpend] = useState(0);
+
   const balanceInputRef = useRef(null);
 
   // --- Sync to LocalStorage ---
@@ -59,6 +76,57 @@ export default function App() {
 
   const toggleTheme = () => {
     setTheme((t) => (t === "dark" ? "light" : "dark"));
+  };
+
+  // --- Month-Change Detection (runs once on mount) ---
+  useEffect(() => {
+    const storedMonthKey = localStorage.getItem("pocket_last_viewed_month");
+    const currentMonthKey = getMonthKey();
+
+    if (!storedMonthKey) {
+      // Brand-new user — show onboarding variant
+      setIsFirstTimeUser(true);
+      setPreviousMonthLabel("");
+      setPreviousSafeToSpend(0);
+      setShowMonthReset(true);
+    } else if (storedMonthKey !== currentMonthKey) {
+      // Returning user — month has rolled over
+      // Parse the previous month key to get a human-readable label
+      const [prevYear, prevMonth] = storedMonthKey.split("-").map(Number);
+      const prevDate = new Date(prevYear, prevMonth - 1, 1);
+      setPreviousMonthLabel(getMonthLabel(prevDate));
+
+      // Snapshot the current Safe-to-Spend BEFORE clearing anything
+      // (state is already initialised from localStorage at this point)
+      const savedBalance = parseFloat(localStorage.getItem("pocket_starting_balance") ?? "0");
+      const savedExpenses = JSON.parse(localStorage.getItem("pocket_expenses") ?? "[]");
+      const unchecked = savedExpenses
+        .filter((e) => !e.settled)
+        .reduce((acc, e) => acc + e.cost, 0);
+      setPreviousSafeToSpend(savedBalance - unchecked);
+
+      setIsFirstTimeUser(false);
+      setShowMonthReset(true);
+    }
+    // If storedMonthKey === currentMonthKey, nothing to do — skip the modal.
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // --- Month-Reset Confirmation Handler ---
+  const handleMonthResetConfirm = (newBalance) => {
+    // 1. Remove all single-use (non-settled) expenses; keep settled items cleared too
+    //    Simplest & safest: wipe the full list for the new month.
+    setExpenses([]);
+    localStorage.setItem("pocket_expenses", JSON.stringify([]));
+
+    // 2. Set the new starting balance
+    setStartingBalance(newBalance);
+    localStorage.setItem("pocket_starting_balance", newBalance.toString());
+
+    // 3. Stamp the current month so the modal won't appear again this month
+    localStorage.setItem("pocket_last_viewed_month", getMonthKey());
+
+    // 4. Close modal
+    setShowMonthReset(false);
   };
 
   // --- Focus starting balance input on edit ---
@@ -353,6 +421,17 @@ export default function App() {
         isOpen={isAdding}
         onClose={() => setIsAdding(false)}
         onAddExpense={handleAddExpense}
+      />
+
+      {/* MONTH-RESET / ONBOARDING MODAL */}
+      <MonthResetModal
+        isOpen={showMonthReset}
+        isFirstTime={isFirstTimeUser}
+        previousMonth={previousMonthLabel}
+        currentMonth={getMonthLabel()}
+        previousSafeToSpend={previousSafeToSpend}
+        onConfirm={handleMonthResetConfirm}
+        formatCurrency={formatCurrency}
       />
     </div>
   );

@@ -111,7 +111,7 @@ export default function ExpenseModal({ isOpen, onClose, onAddExpense }) {
           {/* Cost */}
           <div>
             <label className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase block mb-2 px-1">
-              Cost ($)
+              Cost (₦)
             </label>
             <div className="relative">
               <span className="absolute left-3.5 top-3.5 text-slate-400 dark:text-slate-500">
