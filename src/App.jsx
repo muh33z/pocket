@@ -5,6 +5,7 @@ import ExpenseModal from "./components/ExpenseModal";
 import MonthResetModal from "./components/MonthResetModal";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
+
 /** Returns a stable "YYYY-MM" key for the given (or current) date. */
 const getMonthKey = (date = new Date()) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
@@ -12,6 +13,27 @@ const getMonthKey = (date = new Date()) =>
 /** Returns a human-readable month label, e.g. "June 2026". */
 const getMonthLabel = (date = new Date()) =>
   new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric" }).format(date);
+
+/**
+ * Determines if an expense should be counted against the CURRENT month's budget.
+ *
+ * Rules:
+ *  - Settled items never count (cost was already permanently deducted from Starting Balance).
+ *  - Legacy items without a `nextDueDate` are always included (backward-compat).
+ *  - Items with a `nextDueDate` pointing to a FUTURE month are dormant and must
+ *    NOT deduct from the current Safe-to-Spend — this prevents the double-deduction
+ *    edge case where a recurring item settles and spawns a next-month dormant instance.
+ */
+const isActiveThisMonth = (expense) => {
+  if (expense.settled) return false;
+  if (!expense.nextDueDate) return true; // legacy / one-time items without a due date
+  const due = new Date(expense.nextDueDate);
+  const now = new Date();
+  return (
+    due.getFullYear() === now.getFullYear() &&
+    due.getMonth()    === now.getMonth()
+  );
+};
 
 
 export default function App() {
@@ -91,17 +113,17 @@ export default function App() {
       setShowMonthReset(true);
     } else if (storedMonthKey !== currentMonthKey) {
       // Returning user — month has rolled over
-      // Parse the previous month key to get a human-readable label
       const [prevYear, prevMonth] = storedMonthKey.split("-").map(Number);
       const prevDate = new Date(prevYear, prevMonth - 1, 1);
       setPreviousMonthLabel(getMonthLabel(prevDate));
 
       // Snapshot the current Safe-to-Spend BEFORE clearing anything
-      // (state is already initialised from localStorage at this point)
-      const savedBalance = parseFloat(localStorage.getItem("pocket_starting_balance") ?? "0");
+      const savedBalance  = parseFloat(localStorage.getItem("pocket_starting_balance") ?? "0");
       const savedExpenses = JSON.parse(localStorage.getItem("pocket_expenses") ?? "[]");
+
+      // Use the same date-gate so dormant items from last month aren't counted
       const unchecked = savedExpenses
-        .filter((e) => !e.settled)
+        .filter(isActiveThisMonth)
         .reduce((acc, e) => acc + e.cost, 0);
       setPreviousSafeToSpend(savedBalance - unchecked);
 
@@ -113,19 +135,33 @@ export default function App() {
 
   // --- Month-Reset Confirmation Handler ---
   const handleMonthResetConfirm = (newBalance) => {
-    // 1. Remove all single-use (non-settled) expenses; keep settled items cleared too
-    //    Simplest & safest: wipe the full list for the new month.
-    setExpenses([]);
-    localStorage.setItem("pocket_expenses", JSON.stringify([]));
+    const currentMonthKey = getMonthKey();
 
-    // 2. Set the new starting balance
+    /**
+     * Carry-forward rules:
+     *  - DROP  settled items (already processed last month).
+     *  - DROP  non-recurring unsettled items (stale one-time entries).
+     *  - KEEP  recurring items that are unsettled and whose `nextDueDate` falls
+     *          in the current month or a future month (dormant items promoted here).
+     */
+    const carried = expenses.filter((e) => {
+      if (e.settled)      return false; // drop completed items
+      if (!e.isRecurring) return false; // drop stale one-time items
+      if (!e.nextDueDate) return false; // safety: no due date → drop
+      const dueKey = getMonthKey(new Date(e.nextDueDate));
+      return dueKey >= currentMonthKey;  // keep current-month + future dormant
+    });
+
+    setExpenses(carried);
+    localStorage.setItem("pocket_expenses", JSON.stringify(carried));
+
+    // Set the new starting balance
     setStartingBalance(newBalance);
     localStorage.setItem("pocket_starting_balance", newBalance.toString());
 
-    // 3. Stamp the current month so the modal won't appear again this month
-    localStorage.setItem("pocket_last_viewed_month", getMonthKey());
+    // Stamp the current month so the modal won't appear again this month
+    localStorage.setItem("pocket_last_viewed_month", currentMonthKey);
 
-    // 4. Close modal
     setShowMonthReset(false);
   };
 
@@ -141,45 +177,70 @@ export default function App() {
   }, [isEditingBalance]);
 
   // --- Math Calculations ---
-  // Safe-to-Spend Balance = Starting Balance - Cost of all UNCHECKED items.
+  /**
+   * Safe-to-Spend = Starting Balance − cost of all ACTIVE unchecked items.
+   *
+   * "Active" is strictly defined by `isActiveThisMonth`:
+   *  - Must be unsettled.
+   *  - `nextDueDate` must fall within the current calendar month.
+   *
+   * This ensures dormant recurring items whose `nextDueDate` is next month
+   * do NOT silently erode the current month's Safe-to-Spend balance.
+   */
   const uncheckedCost = expenses
-    .filter((e) => !e.settled)
+    .filter(isActiveThisMonth)
     .reduce((acc, e) => acc + e.cost, 0);
 
   const safeToSpend = startingBalance - uncheckedCost;
 
-  // Safe-to-Spend ratio to trigger warning color transitions
-  const safeToSpendRatio = startingBalance > 0 ? (safeToSpend / startingBalance) * 100 : 0;
-  const isWarningActive = safeToSpendRatio < threshold;
+  // Safe-to-Spend ratio to trigger warning colour transitions
+  const safeToSpendRatio  = startingBalance > 0 ? (safeToSpend / startingBalance) * 100 : 0;
+  const isWarningActive   = safeToSpendRatio < threshold;
 
   // --- Date & Days Left in Month Calculations ---
   const currentDateFormatted = new Intl.DateTimeFormat("en-US", {
     weekday: "long",
-    month: "long",
-    day: "numeric",
+    month:   "long",
+    day:     "numeric",
   }).format(new Date());
 
   const getDaysLeftInMonth = () => {
-    const today = new Date();
-    const year = today.getFullYear();
-    const month = today.getMonth(); // 0-indexed (e.g. June = 5)
-    // Date(year, month + 1, 0) gets the last day of the current month
+    const today        = new Date();
+    const year         = today.getFullYear();
+    const month        = today.getMonth();
     const lastDayOfMonth = new Date(year, month + 1, 0).getDate();
-    const currentDay = today.getDate();
+    const currentDay   = today.getDate();
     return Math.max(0, lastDayOfMonth - currentDay);
   };
 
   const daysLeft = getDaysLeftInMonth();
 
   // --- Core Budget Handlers ---
-  const handleAddExpense = ({ name, cost, category }) => {
+
+  /**
+   * Creates a new expense.
+   *
+   * Extended schema fields:
+   *  - `isRecurring`     — boolean flag
+   *  - `intervalDays`    — cadence in days (only present when isRecurring is true)
+   *  - `nextDueDate`     — ISO timestamp; set to now so the item is immediately active
+   *                        in the current month's math and list.
+   *  - `recurringGroupId`— UUID shared across all spawned instances of the same series,
+   *                        enabling future analytics / series-level operations.
+   */
+  const handleAddExpense = ({ name, cost, category, isRecurring, intervalDays }) => {
+    const now = new Date().toISOString();
     const newExpense = {
-      id: crypto.randomUUID(),
+      id:               crypto.randomUUID(),
       name,
       cost,
       category,
-      settled: false,
-      createdAt: new Date().toISOString(),
+      settled:          false,
+      createdAt:        now,
+      isRecurring:      !!isRecurring,
+      intervalDays:     isRecurring ? intervalDays : undefined,
+      nextDueDate:      now,                   // active immediately in the current month
+      recurringGroupId: isRecurring ? crypto.randomUUID() : undefined,
     };
     setExpenses((prev) => [newExpense, ...prev]);
   };
@@ -187,32 +248,94 @@ export default function App() {
   const handleDeleteExpense = (id) => {
     const target = expenses.find((e) => e.id === id);
     if (!target) return;
-    
-    // If the deleted item was already checked/settled, adding its cost back is NOT required 
+
+    // If the deleted item was already checked/settled, adding its cost back is NOT required
     // because settling permanently decremented the Starting Balance.
-    // However, if we delete an UNCHECKED item, it just removes it from the list without altering anything,
+    // If we delete an UNCHECKED item it just removes it from the list without altering balance,
     // which automatically updates Safe-to-Spend since it's no longer in the unchecked list.
     setExpenses((prev) => prev.filter((e) => e.id !== id));
   };
 
+  /**
+   * Toggles the settled state of an expense.
+   *
+   * Recurring settlement logic (checking only — unchecking is the same for all types):
+   *  1. Mark the current instance as `settled` and deduct its cost from Starting Balance.
+   *  2. Compute `nextDue = currentDueDate + intervalDays`.
+   *  3a. If `nextDue` falls within the current calendar month → spawn a NEW unchecked
+   *      instance immediately visible in the list.
+   *  3b. If `nextDue` crosses into the next (or a later) month → store a DORMANT instance
+   *      (settled: false, nextDueDate = nextDue). The `isActiveThisMonth` helper will
+   *      exclude it from the math pipeline and the list hides it — preventing any
+   *      double-deduction from the current month's Safe-to-Spend.
+   *      It will be promoted to active when `handleMonthResetConfirm` runs next month.
+   *
+   * ⚠️  IMPORTANT — why setStartingBalance is NOT called inside setExpenses' updater:
+   *  React StrictMode intentionally double-invokes functional state updaters in development
+   *  to surface side-effects. Calling setStartingBalance (a side-effect) inside the
+   *  setExpenses updater caused it to fire TWICE, producing a double deduction:
+   *    50,000 → 49,000 → 48,000  (two separate −1,000 hits on the same action)
+   *  Fix: read the expense from the `expenses` closure, compute everything upfront,
+   *  then call setStartingBalance and setExpenses as sibling calls at the event-handler
+   *  level — never nested inside each other's updater functions.
+   */
   const handleToggleSettle = (id) => {
-    setExpenses((prev) =>
-      prev.map((e) => {
-        if (e.id === id) {
-          const nextSettled = !e.settled;
-          // When checking (settle): subtract the cost from Starting Balance
-          // When unchecking (unsettle): add the cost back to Starting Balance
-          if (nextSettled) {
-            setStartingBalance((bal) => Math.max(0, bal - e.cost));
-          } else {
-            setStartingBalance((bal) => bal + e.cost);
-          }
-          return { ...e, settled: nextSettled };
-        }
-        return e;
-      })
+    // Read directly from current closure — safe for a user-interaction handler
+    // (component will have re-rendered before the user can trigger a second action).
+    const expense = expenses.find((e) => e.id === id);
+    if (!expense) return;
+
+    const nextSettled = !expense.settled;
+
+    // 1. Adjust Starting Balance (sibling call, not nested inside setExpenses updater)
+    if (nextSettled) {
+      setStartingBalance((bal) => Math.max(0, bal - expense.cost));
+    } else {
+      setStartingBalance((bal) => bal + expense.cost);
+    }
+
+    // 2. Build the updated expense list
+    const updated = expenses.map((e) =>
+      e.id === id ? { ...e, settled: nextSettled } : e
     );
+
+    // 3. Recurring spawn logic (only when SETTLING a recurring item)
+    if (nextSettled && expense.isRecurring && expense.intervalDays && expense.nextDueDate) {
+      const currentDue  = new Date(expense.nextDueDate);
+      const nextDueMs   = currentDue.getTime() + expense.intervalDays * 24 * 60 * 60 * 1000;
+      const nextDueDate = new Date(nextDueMs);
+      const nextDueISO  = nextDueDate.toISOString();
+
+      const now = new Date();
+      const isNextMonth =
+        nextDueDate.getFullYear() !== now.getFullYear() ||
+        nextDueDate.getMonth()    !== now.getMonth();
+
+      // Spawn the next instance (active if still this month, dormant if next month).
+      // Dormant instances have isDormant: true and a future-month nextDueDate —
+      // isActiveThisMonth() returns false for them, so they never touch Safe-to-Spend.
+      const spawnedInstance = {
+        id:               crypto.randomUUID(),
+        name:             expense.name,
+        cost:             expense.cost,
+        category:         expense.category,
+        settled:          false,
+        createdAt:        new Date().toISOString(),
+        isRecurring:      true,
+        intervalDays:     expense.intervalDays,
+        nextDueDate:      nextDueISO,
+        recurringGroupId: expense.recurringGroupId,
+        isDormant:        isNextMonth,
+      };
+
+      setExpenses([spawnedInstance, ...updated]);
+      return;
+    }
+
+    // Non-recurring or unsettling: just commit the updated list
+    setExpenses(updated);
   };
+
 
   const handleBalanceSubmit = (e) => {
     e?.preventDefault();
@@ -225,8 +348,8 @@ export default function App() {
 
   const formatCurrency = (val) => {
     return new Intl.NumberFormat("en-NG", {
-      style: "currency",
-      currency: "NGN",
+      style:                "currency",
+      currency:             "NGN",
       minimumFractionDigits: 2,
     }).format(val);
   };
@@ -236,7 +359,7 @@ export default function App() {
       {/* HEADER SECTION */}
       <header className="sticky top-0 z-30 bg-slate-50/85 dark:bg-[#05070c]/85 backdrop-blur-md border-b border-slate-200 dark:border-slate-900/80 px-4 py-4 md:py-6">
         <div className="max-w-2xl mx-auto flex flex-col gap-4">
-          
+
           {/* Top Status Row */}
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -256,7 +379,7 @@ export default function App() {
                 <Calendar className="w-3.5 h-3.5" />
                 {daysLeft} {daysLeft === 1 ? "day" : "days"} left
               </span>
-              
+
               {/* Theme Toggle Button */}
               <button
                 onClick={toggleTheme}
@@ -312,7 +435,7 @@ export default function App() {
 
           {/* Balances Dashboard */}
           <div className="grid grid-cols-2 gap-3 mt-1">
-            
+
             {/* Card 1: Starting Balance */}
             <div className="bg-white dark:bg-slate-950/30 border border-slate-200 dark:border-slate-900/60 rounded-2xl p-4 flex flex-col justify-between shadow-xs dark:shadow-none">
               <div>
@@ -374,7 +497,7 @@ export default function App() {
                   {formatCurrency(safeToSpend)}
                 </span>
               </div>
-              
+
               {/* Ratio indicator / warning alert */}
               <div className="flex items-center gap-1.5 mt-2">
                 {isWarningActive ? (
@@ -436,4 +559,3 @@ export default function App() {
     </div>
   );
 }
-

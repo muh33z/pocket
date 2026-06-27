@@ -1,13 +1,36 @@
 import React from "react";
-import { Check, Trash2, Tag, Calendar, CheckSquare, Square } from "lucide-react";
+import { Check, Trash2, Calendar, RefreshCw } from "lucide-react";
 
 const CATEGORIES = {
-  Food: { bg: "bg-emerald-500/10", text: "text-emerald-400", border: "border-emerald-500/20", dot: "bg-emerald-400" },
-  Transport: { bg: "bg-sky-500/10", text: "text-sky-400", border: "border-sky-500/20", dot: "bg-sky-400" },
-  Subscriptions: { bg: "bg-indigo-500/10", text: "text-indigo-400", border: "border-indigo-500/20", dot: "bg-indigo-400" },
-  School: { bg: "bg-violet-500/10", text: "text-violet-400", border: "border-violet-500/20", dot: "bg-violet-400" },
-  Snacks: { bg: "bg-amber-500/10", text: "text-amber-400", border: "border-amber-500/20", dot: "bg-amber-400" },
-  Misc: { bg: "bg-slate-500/10", text: "text-slate-400", border: "border-slate-500/20", dot: "bg-slate-400" },
+  Food:          { bg: "bg-emerald-500/10", text: "text-emerald-400", border: "border-emerald-500/20", dot: "bg-emerald-400" },
+  Transport:     { bg: "bg-sky-500/10",     text: "text-sky-400",     border: "border-sky-500/20",     dot: "bg-sky-400"     },
+  Subscriptions: { bg: "bg-indigo-500/10",  text: "text-indigo-400",  border: "border-indigo-500/20",  dot: "bg-indigo-400"  },
+  School:        { bg: "bg-violet-500/10",  text: "text-violet-400",  border: "border-violet-500/20",  dot: "bg-violet-400"  },
+  Snacks:        { bg: "bg-amber-500/10",   text: "text-amber-400",   border: "border-amber-500/20",   dot: "bg-amber-400"   },
+  Misc:          { bg: "bg-slate-500/10",   text: "text-slate-400",   border: "border-slate-500/20",   dot: "bg-slate-400"   },
+};
+
+/**
+ * Returns true if an expense should be visible in the list.
+ *
+ * Visibility rules:
+ *  - Settled items are always shown (they represent completed history for this month).
+ *  - Unsettled items without a `nextDueDate` are always shown (legacy / one-time).
+ *  - Unsettled items whose `nextDueDate` falls in the CURRENT calendar month are shown.
+ *  - Unsettled items whose `nextDueDate` falls in a FUTURE month are HIDDEN
+ *    (they are dormant recurring instances waiting for the monthly rollover to promote them).
+ */
+const isVisibleThisMonth = (expense) => {
+  // Settled items are always part of the visible history
+  if (expense.settled) return true;
+  // Legacy items or one-time items without a due date: always visible
+  if (!expense.nextDueDate) return true;
+  const due = new Date(expense.nextDueDate);
+  const now = new Date();
+  return (
+    due.getFullYear() === now.getFullYear() &&
+    due.getMonth()    === now.getMonth()
+  );
 };
 
 export default function ExpenseList({
@@ -21,34 +44,46 @@ export default function ExpenseList({
 }) {
   const categoriesList = ["All", "Food", "Transport", "Subscriptions", "School", "Snacks", "Misc"];
 
-  // Filtering Logic
-  const filteredExpenses = expenses.filter((expense) => {
+  // Step 1: Hide dormant next-month recurring items from the current view
+  const monthVisibleExpenses = expenses.filter(isVisibleThisMonth);
+
+  // Step 2: Apply category + status tab filters on top of the date-gated list
+  const filteredExpenses = monthVisibleExpenses.filter((expense) => {
     const categoryMatch = activeCategory === "All" || expense.category === activeCategory;
     const statusMatch =
       activeTab === "All" ||
-      (activeTab === "Active" && !expense.settled) ||
-      (activeTab === "Settled" && expense.settled);
+      (activeTab === "Active"  && !expense.settled) ||
+      (activeTab === "Settled" &&  expense.settled);
     return categoryMatch && statusMatch;
   });
 
-  // Sort: Unsettled first (newest first), then Settled (newest first)
+  // Sort: Unsettled first (newest due-date first), then Settled (newest due-date first)
   const sortedExpenses = [...filteredExpenses].sort((a, b) => {
     if (a.settled === b.settled) {
-      return new Date(b.createdAt) - new Date(a.createdAt);
+      // Sort by nextDueDate when available, fall back to createdAt for legacy items
+      const dateA = new Date(a.nextDueDate ?? a.createdAt);
+      const dateB = new Date(b.nextDueDate ?? b.createdAt);
+      return dateB - dateA;
     }
     return a.settled ? 1 : -1;
   });
 
   const formatCurrency = (val) => {
     return new Intl.NumberFormat("en-NG", {
-      style: "currency",
-      currency: "NGN",
+      style:                "currency",
+      currency:             "NGN",
       minimumFractionDigits: 2,
     }).format(val);
   };
 
+  const formatDueDate = (isoString) => {
+    if (!isoString) return null;
+    return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(new Date(isoString));
+  };
+
   return (
     <div className="flex flex-col flex-1 px-4 pb-24 max-w-2xl mx-auto w-full">
+
       {/* Category Pills (Horizontal Scroll) */}
       <div className="mb-4">
         <label className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase block mb-2 px-1">
@@ -57,7 +92,7 @@ export default function ExpenseList({
         <div className="flex gap-2 overflow-x-auto pb-2 no-scrollbar -mx-4 px-4 mask-image">
           {categoriesList.map((cat) => {
             const isSelected = activeCategory === cat;
-            const catInfo = CATEGORIES[cat];
+            const catInfo    = CATEGORIES[cat];
             return (
               <button
                 key={cat}
@@ -126,7 +161,7 @@ export default function ExpenseList({
                     : "bg-white dark:bg-slate-900/30 border-slate-200/80 dark:border-slate-900 hover:border-slate-300 dark:hover:border-slate-800 shadow-xs dark:shadow-none"
                 }`}
               >
-                {/* Left Side: Checkbox & Name/Category */}
+                {/* Left Side: Checkbox & Name/Badges */}
                 <div className="flex items-center gap-3.5 flex-1 min-w-0">
                   <button
                     onClick={() => onToggleSettle(expense.id)}
@@ -147,14 +182,35 @@ export default function ExpenseList({
                     >
                       {expense.name}
                     </p>
-                    <div className="flex items-center gap-2 mt-1.5">
-                      {/* Color Coded Category Badge */}
+
+                    {/* Badge Row */}
+                    <div className="flex items-center flex-wrap gap-1.5 mt-1.5">
+
+                      {/* Category Badge */}
                       <span
                         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border uppercase tracking-wider ${cat.bg} ${cat.text} ${cat.border}`}
                       >
                         <span className={`w-1 h-1 rounded-full ${cat.dot}`} />
                         {expense.category}
                       </span>
+
+                      {/* Recurring Badge */}
+                      {expense.isRecurring && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border uppercase tracking-wider bg-violet-500/8 dark:bg-violet-500/10 text-violet-500 dark:text-violet-400 border-violet-500/20">
+                          <RefreshCw className="w-2.5 h-2.5" />
+                          Every {expense.intervalDays}d
+                        </span>
+                      )}
+
+                      {/* Due Date Badge (for recurring unsettled items) */}
+                      {expense.isRecurring && !expense.settled && expense.nextDueDate && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold border bg-slate-50 dark:bg-slate-900/60 text-slate-400 dark:text-slate-500 border-slate-200 dark:border-slate-800">
+                          <Calendar className="w-2.5 h-2.5" />
+                          Due {formatDueDate(expense.nextDueDate)}
+                        </span>
+                      )}
+
+                      {/* Settled Badge */}
                       {expense.settled && (
                         <span className="text-[10px] text-emerald-500 dark:text-emerald-400 font-semibold uppercase tracking-wider bg-emerald-500/5 px-1.5 py-0.5 rounded border border-emerald-500/10">
                           Settled
