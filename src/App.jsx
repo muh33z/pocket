@@ -60,6 +60,7 @@ export default function App() {
 
   // --- UI State ---
   const [isAdding, setIsAdding] = useState(false);
+  const [editingExpense, setEditingExpense] = useState(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isEditingBalance, setIsEditingBalance] = useState(false);
   const [tempBalanceInput, setTempBalanceInput] = useState(startingBalance.toString());
@@ -243,6 +244,23 @@ export default function App() {
       recurringGroupId: isRecurring ? crypto.randomUUID() : undefined,
     };
     setExpenses((prev) => [newExpense, ...prev]);
+  };
+
+  /**
+   * Edits an existing expense's name, cost, and/or category.
+   *
+   * Only unsettled expenses should be editable — settled items have already
+   * been permanently deducted from the Starting Balance at their original cost,
+   * so allowing edits would create an inconsistency.
+   */
+  const handleEditExpense = ({ id, name, cost, category }) => {
+    setExpenses((prev) =>
+      prev.map((e) =>
+        e.id === id
+          ? { ...e, name, cost, category }
+          : e
+      )
+    );
   };
 
   const handleDeleteExpense = (id) => {
@@ -523,6 +541,7 @@ export default function App() {
           expenses={expenses}
           onToggleSettle={handleToggleSettle}
           onDeleteExpense={handleDeleteExpense}
+          onEditExpense={(expense) => setEditingExpense(expense)}
           activeTab={activeTab}
           setActiveTab={setActiveTab}
           activeCategory={activeCategory}
@@ -541,9 +560,11 @@ export default function App() {
 
       {/* NEW EXPENSE MODAL */}
       <ExpenseModal
-        isOpen={isAdding}
-        onClose={() => setIsAdding(false)}
+        isOpen={isAdding || !!editingExpense}
+        onClose={() => { setIsAdding(false); setEditingExpense(null); }}
         onAddExpense={handleAddExpense}
+        onEditExpense={handleEditExpense}
+        editingExpense={editingExpense}
       />
 
       {/* MONTH-RESET / ONBOARDING MODAL */}

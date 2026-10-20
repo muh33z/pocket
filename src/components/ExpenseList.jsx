@@ -1,5 +1,5 @@
 import React from "react";
-import { Check, Trash2, Calendar, RefreshCw } from "lucide-react";
+import { Check, Trash2, Calendar, RefreshCw, Pencil } from "lucide-react";
 
 const CATEGORIES = {
   Food:          { bg: "bg-emerald-500/10", text: "text-emerald-400", border: "border-emerald-500/20", dot: "bg-emerald-400" },
@@ -37,6 +37,7 @@ export default function ExpenseList({
   expenses,
   onToggleSettle,
   onDeleteExpense,
+  onEditExpense,
   activeTab,
   setActiveTab,
   activeCategory,
@@ -221,7 +222,7 @@ export default function ExpenseList({
                 </div>
 
                 {/* Right Side: Cost & Delete Button */}
-                <div className="flex items-center gap-4 pl-3">
+                <div className="flex items-center gap-2 pl-3">
                   <p
                     className={`text-sm font-semibold text-right tabular-nums whitespace-nowrap ${
                       expense.settled ? "text-slate-400 dark:text-slate-500 line-through" : "text-slate-850 dark:text-slate-100"
@@ -229,6 +230,15 @@ export default function ExpenseList({
                   >
                     {formatCurrency(expense.cost)}
                   </p>
+                  {!expense.settled && (
+                    <button
+                      onClick={() => onEditExpense(expense)}
+                      className="p-2 rounded-lg bg-slate-100/50 hover:bg-indigo-50 hover:text-indigo-500 text-slate-400 dark:bg-slate-950/20 dark:text-slate-500 dark:hover:text-indigo-400 border border-transparent dark:hover:border-indigo-950/40 dark:hover:bg-indigo-950/10 cursor-pointer transition-all duration-200"
+                      title="Edit expense"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                  )}
                   <button
                     onClick={() => onDeleteExpense(expense.id)}
                     className="p-2 rounded-lg bg-slate-100/50 hover:bg-red-50 hover:text-red-500 text-slate-400 dark:bg-slate-950/20 dark:text-slate-500 dark:hover:text-red-400 border border-transparent dark:hover:border-red-950/40 dark:hover:bg-red-950/10 cursor-pointer transition-all duration-200"

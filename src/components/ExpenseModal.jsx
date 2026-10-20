@@ -16,7 +16,8 @@ const INTERVAL_PRESETS = [
   { label: "Monthly",   days: 30 },
 ];
 
-export default function ExpenseModal({ isOpen, onClose, onAddExpense }) {
+export default function ExpenseModal({ isOpen, onClose, onAddExpense, onEditExpense, editingExpense }) {
+  const isEditing = !!editingExpense;
   const [name,        setName]        = useState("");
   const [cost,        setCost]        = useState("");
   const [category,    setCategory]    = useState("Misc");
@@ -29,20 +30,44 @@ export default function ExpenseModal({ isOpen, onClose, onAddExpense }) {
   const nameInputRef   = useRef(null);
   const customDaysRef  = useRef(null);
 
-  // Reset all state when the modal opens and auto-focus name
+  // Reset / pre-fill state when the modal opens and auto-focus name
   useEffect(() => {
     if (isOpen) {
-      setName("");
-      setCost("");
-      setCategory("Misc");
-      setIsRecurring(false);
-      setIntervalDays(7);
-      setCustomDays("");
-      setUseCustom(false);
+      if (editingExpense) {
+        // Edit mode: pre-fill from existing expense
+        setName(editingExpense.name || "");
+        setCost(editingExpense.cost?.toString() || "");
+        setCategory(editingExpense.category || "Misc");
+        setIsRecurring(!!editingExpense.isRecurring);
+        if (editingExpense.isRecurring && editingExpense.intervalDays) {
+          const preset = INTERVAL_PRESETS.find(p => p.days === editingExpense.intervalDays);
+          if (preset) {
+            setIntervalDays(preset.days);
+            setUseCustom(false);
+            setCustomDays("");
+          } else {
+            setUseCustom(true);
+            setCustomDays(editingExpense.intervalDays.toString());
+          }
+        } else {
+          setIntervalDays(7);
+          setCustomDays("");
+          setUseCustom(false);
+        }
+      } else {
+        // Add mode: blank slate
+        setName("");
+        setCost("");
+        setCategory("Misc");
+        setIsRecurring(false);
+        setIntervalDays(7);
+        setCustomDays("");
+        setUseCustom(false);
+      }
       setError("");
       setTimeout(() => { nameInputRef.current?.focus(); }, 100);
     }
-  }, [isOpen]);
+  }, [isOpen, editingExpense]);
 
   // Focus the custom input whenever it becomes visible
   useEffect(() => {
@@ -81,13 +106,22 @@ export default function ExpenseModal({ isOpen, onClose, onAddExpense }) {
       return;
     }
 
-    onAddExpense({
-      name:        name.trim(),
-      cost:        costNum,
-      category,
-      isRecurring,
-      intervalDays: isRecurring ? effectiveInterval : undefined,
-    });
+    if (isEditing) {
+      onEditExpense({
+        id:          editingExpense.id,
+        name:        name.trim(),
+        cost:        costNum,
+        category,
+      });
+    } else {
+      onAddExpense({
+        name:        name.trim(),
+        cost:        costNum,
+        category,
+        isRecurring,
+        intervalDays: isRecurring ? effectiveInterval : undefined,
+      });
+    }
     onClose();
   };
 
@@ -108,8 +142,8 @@ export default function ExpenseModal({ isOpen, onClose, onAddExpense }) {
         {/* Header */}
         <div className="flex items-center justify-between mb-6">
           <h2 className="text-lg font-bold text-slate-850 dark:text-slate-100 flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-indigo-500 animate-ping" />
-            New Expense
+            <span className={`w-2 h-2 rounded-full ${isEditing ? 'bg-amber-500' : 'bg-indigo-500'} animate-ping`} />
+            {isEditing ? 'Edit Expense' : 'New Expense'}
           </h2>
           <button
             onClick={onClose}
@@ -315,9 +349,13 @@ export default function ExpenseModal({ isOpen, onClose, onAddExpense }) {
             </button>
             <button
               type="submit"
-              className="flex-1 py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold shadow-lg shadow-indigo-600/15 dark:shadow-indigo-600/20 cursor-pointer"
+              className={`flex-1 py-3.5 rounded-xl text-white text-sm font-semibold shadow-lg cursor-pointer ${
+                isEditing
+                  ? 'bg-amber-600 hover:bg-amber-500 shadow-amber-600/15 dark:shadow-amber-600/20'
+                  : 'bg-indigo-600 hover:bg-indigo-500 shadow-indigo-600/15 dark:shadow-indigo-600/20'
+              }`}
             >
-              Save Expense
+              {isEditing ? 'Save Changes' : 'Save Expense'}
             </button>
           </div>
         </form>
