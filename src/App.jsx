@@ -505,7 +505,7 @@ export default function App() {
                     isWarningActive ? "text-red-650 dark:text-red-400/80" : "text-slate-500"
                   }`}
                 >
-                  Safe-To-Spend
+                  Spendable
                 </span>
                 <span
                   className={`text-base md:text-lg font-extrabold tracking-tight block mt-1 ${
